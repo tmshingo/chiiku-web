@@ -889,6 +889,123 @@ async function runPuzzle() {
 }
 
 // ---------------------------------------------------------------------------
+// おかたづけ: 上からゆっくり降りてくるものを、正しい箱（たべもの・のりもの・どうぶつ）に入れる。
+// ←→ か、列をさわって動かす。まちがえても終わらず、もう一度 上から降りてくる
+
+const BOXES = [
+  { name: 'たべもの', pic: '🍴', color: 'var(--orange)' },
+  { name: 'のりもの', pic: '🚦', color: 'var(--blue)' },
+  { name: 'どうぶつ', pic: '🐾', color: 'var(--green)' },
+];
+const TIDY_ITEMS = [
+  { word: 'りんご', img: 'ringo', box: 0 },
+  { word: 'ばなな', img: 'banana', box: 0 },
+  { word: 'いちご', img: 'ichigo', box: 0 },
+  { word: 'ぱん', img: 'pan', box: 0 },
+  { word: 'おにぎり', pic: '🍙', box: 0 },
+  { word: 'くるま', img: 'kuruma', box: 1 },
+  { word: 'でんしゃ', img: 'densha', box: 1 },
+  { word: 'バス', pic: '🚌', box: 1 },
+  { word: 'ひこうき', pic: '✈️', box: 1 },
+  { word: 'じてんしゃ', pic: '🚲', box: 1 },
+  { word: 'いぬ', img: 'inu', box: 2 },
+  { word: 'ねこ', img: 'neko', box: 2 },
+  { word: 'ぞう', img: 'zou', box: 2 },
+  { word: 'うさぎ', pic: '🐰', box: 2 },
+];
+const TIDY_TITLE = 'おかたづけ しよう';
+const TIDY_FALL_MS = 9000; // 上から下まで降りる時間（ゆっくり）
+const tidyWhere = (w) => `${w} は どこ かな？`;
+const tidySayWhere = (w) => `${w} わ どこ かな？`;
+const tidyRight = (it) => `${it.word} は ${BOXES[it.box].name}！`;
+const tidySayRight = (it) => `${it.word} わ ${BOXES[it.box].name}！`;
+const TIDY_WRONG = 'ちがう はこ みたい。もういちど やってみよう';
+const itemHtml = (it) => (it.img ? `<img src="cards/${it.img}.jpg" alt="">` : `<span class="emoji">${it.pic}</span>`);
+
+async function runTidy() {
+  const order = shuffle([...TIDY_ITEMS]).slice(0, 6);
+  const inBox = BOXES.map(() => []);
+  for (let round = 0; round < order.length; round++) {
+    const it = order[round];
+    let wrong = 0;
+    for (;;) {
+      const r = await tidyDrop(it, inBox, wrong);
+      if (r === 'back') return stopSay();
+      if (r === it.box) break;
+      wrong++;
+      sfx.soft();
+      await say(TIDY_WRONG);
+    }
+    inBox[it.box].push(it);
+    sfx.chime();
+    render(tidyHtml(inBox, -1, it.box));
+    await say(tidyRight(it), tidySayRight(it));
+    if (round % 2 === 1) await praise();
+  }
+  await celebrate('おかたづけ できたね！ はなまる！');
+}
+
+function tidyHtml(inBox, hint, glow) {
+  return (
+    topBar(TIDY_TITLE) +
+    `<div class="tidy"><div class="lanes">${BOXES.map((_, i) => `<div class="lane" data-b="lane${i}"></div>`).join('')}<div class="faller" id="faller"></div></div>` +
+    `<div class="boxes">${BOXES.map(
+      (b, i) =>
+        `<div class="box${i === hint ? ' hint' : ''}${i === glow ? ' glow' : ''}" data-b="lane${i}" style="background:${b.color}"><div class="box-in">${inBox[i]
+          .map((x) => `<span>${itemHtml(x)}</span>`)
+          .join('')}</div><div class="box-name"><span class="emoji">${b.pic}</span>${b.name}</div></div>`
+    ).join('')}</div>` +
+    `<div class="pad"><button data-b="left">◀</button><button data-b="drop" style="background:var(--accent);color:#000">おとす</button><button data-b="right">▶</button></div></div>`
+  );
+}
+
+// ひとつ降らせて、入った箱の番号を返す（もどる なら 'back'）
+async function tidyDrop(it, inBox, wrong) {
+  render(tidyHtml(inBox, wrong >= 1 ? it.box : -1, -1));
+  const f = document.getElementById('faller');
+  f.innerHTML = itemHtml(it);
+  const lanes = document.querySelector('.lanes');
+  let lane = 1;
+  let y = 0;
+  let fast = false;
+  let last = performance.now();
+  let raf = 0;
+  const place = () => {
+    f.style.left = `${(lane * 100) / 3 + 100 / 6}%`;
+    f.style.top = `${y * (lanes.clientHeight - f.offsetHeight)}px`;
+  };
+  place();
+  say(tidyWhere(it.word), tidySayWhere(it.word));
+  const landed = new Promise((res) => {
+    const step = (now) => {
+      y = Math.min(1, y + (now - last) / (fast ? 500 : TIDY_FALL_MS));
+      last = now;
+      place();
+      if (y >= 1) return res('landed');
+      raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+  });
+  for (;;) {
+    const b = await Promise.race([waitTap(), landed]);
+    if (b === 'landed') {
+      tapResolver = null;
+      return lane;
+    }
+    if (b === 'back') {
+      cancelAnimationFrame(raf);
+      return 'back';
+    }
+    if (b === 'title') say(tidyWhere(it.word), tidySayWhere(it.word));
+    else if (b === 'left') lane = Math.max(0, lane - 1);
+    else if (b === 'right') lane = Math.min(BOXES.length - 1, lane + 1);
+    else if (b === 'drop') fast = true;
+    else if (b.startsWith('lane')) lane = +b.slice(4);
+    place();
+  }
+}
+
+// ---------------------------------------------------------------------------
 // メニュー
 
 const GAMES = [
@@ -899,6 +1016,7 @@ const GAMES = [
   { name: 'きもち', pic: '😊', color: 'var(--orange)', run: runKimochi },
   { name: 'いろまぜ', pic: '🎨', color: 'var(--pink)', run: runIromaze },
   { name: 'パズル', pic: '🧩', color: 'var(--teal)', run: runPuzzle },
+  { name: 'おかたづけ', pic: '📦', color: '#8a5a00', run: runTidy },
 ];
 
 async function runMenu() {
