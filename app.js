@@ -70,19 +70,19 @@ const countIs = (n) => `${n}こ！`;
 const isThis = (s) => `${s} だね！`;
 
 const WORDS = [
-  { word: 'りんご', pic: '🍎' },
-  { word: 'ばなな', pic: '🍌' },
-  { word: 'いちご', pic: '🍓' },
-  { word: 'いぬ', pic: '🐶' },
-  { word: 'ねこ', pic: '🐱' },
-  { word: 'くるま', pic: '🚗' },
-  { word: 'でんしゃ', pic: '🚃' },
-  { word: 'ぱん', pic: '🍞' },
-  { word: 'みず', pic: '💧' },
-  { word: 'くつ', pic: '👟' },
-  { word: 'おはよう', pic: '🌅' },
-  { word: 'ありがとう', pic: '🙇' },
-  { word: 'ぞう', pic: '🐘' },
+  { word: 'りんご', img: 'ringo', pic: '🍎' },
+  { word: 'ばなな', img: 'banana', pic: '🍌' },
+  { word: 'いちご', img: 'ichigo', pic: '🍓' },
+  { word: 'いぬ', img: 'inu', pic: '🐶' },
+  { word: 'ねこ', img: 'neko', pic: '🐱' },
+  { word: 'くるま', img: 'kuruma', pic: '🚗' },
+  { word: 'でんしゃ', img: 'densha', pic: '🚃' },
+  { word: 'ぱん', img: 'pan', pic: '🍞' },
+  { word: 'みず', img: 'mizu', pic: '💧' },
+  { word: 'くつ', img: 'kutsu', pic: '👟' },
+  { word: 'おはよう', img: 'ohayou', pic: '🌅' },
+  { word: 'ありがとう', img: 'arigatou', pic: '🙇' },
+  { word: 'ぞう', img: 'zou', pic: '🐘' },
 ];
 
 const ROUTINES = [
@@ -794,8 +794,20 @@ async function runIromaze() {
 // ---------------------------------------------------------------------------
 // パズル: 絵を 2×2 / 3×3 にわけて、さわって入れかえる。合っているピースは緑のわくで動かない
 
-// 絵文字を大きく描いた絵を作る（画面に何度も書かないよう、短い URL にする）
-function puzzleImage(w) {
+// パズルの絵。絵カードのイラスト（cards/）を使い、読めなかったときは絵文字で描く
+async function puzzleImage(w) {
+  const url = `cards/${w.img}.jpg`;
+  try {
+    const im = new Image();
+    im.src = url;
+    await im.decode(); // 読みこんでから出す（ピースが白くならないように）
+    return url;
+  } catch {
+    return emojiImage(w);
+  }
+}
+
+function emojiImage(w) {
   const c = document.createElement('canvas');
   c.width = c.height = 600;
   const g = c.getContext('2d');
@@ -835,7 +847,7 @@ async function runPuzzleOnce(N, w) {
     if (arr.every((v, i) => v === i)) break;
     const b = await waitTap(300000);
     if (b === null || b === 'back') {
-      URL.revokeObjectURL(img);
+      if (img.startsWith('blob:')) URL.revokeObjectURL(img);
       return false;
     }
     if (b === 'title') {
@@ -857,7 +869,7 @@ async function runPuzzleOnce(N, w) {
   sfx.chime();
   await sleep(600);
   await say(`${w.word}！`);
-  URL.revokeObjectURL(img);
+  if (img.startsWith('blob:')) URL.revokeObjectURL(img);
   return true;
 }
 
