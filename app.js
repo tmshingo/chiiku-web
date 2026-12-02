@@ -40,6 +40,50 @@ const numChoices = () => Math.min(3, Math.max(2, cfg.choices | 0));
 const maxNumber = () => Math.min(10, Math.max(2, cfg.maxNumber | 0));
 
 // ---------------------------------------------------------------------------
+// あそびの記録（どのあそびを、だれが、いつ、どれくらい遊んだか）。この端末の中に書きためて、
+// 設定画面から書き出して Mac に送る（Mac の tools/stats.py でスタックチャンの記録といっしょに集計する）
+
+const LOG_MAX = 5000; // これより多くなったら古いものから消す
+const device = () => (/iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1) ? 'web-ipad' : /iPhone/.test(navigator.userAgent) ? 'web-iphone' : 'web');
+const playlog = {
+  cur: null,
+  write(rec) {
+    const log = store.get('log', []);
+    log.push({ t: Math.floor(Date.now() / 1000), dev: device(), user: userName(), ...rec });
+    store.set('log', log.slice(-LOG_MAX));
+  },
+  start(game) { this.cur = { game, mode: '', t0: Date.now(), ok: 0, ng: 0, done: false }; },
+  mode(label) { if (this.cur && !this.cur.mode) this.cur.mode = label; },
+  answer(correct) { if (this.cur) this.cur[correct ? 'ok' : 'ng']++; },
+  finish() { if (this.cur) this.cur.done = true; },
+  end() {
+    const c = this.cur;
+    if (!c) return;
+    this.cur = null;
+    const rec = { game: c.game, sec: Math.round((Date.now() - c.t0) / 1000), done: c.done, ok: c.ok, ng: c.ng };
+    if (c.mode) rec.mode = c.mode;
+    this.write(rec);
+  },
+  feeling(name) { this.write({ feel: name }); },
+};
+
+// 記録をファイルにして、共有シート（AirDrop など）で Mac に送る
+async function exportLog() {
+  const log = store.get('log', []);
+  const day = new Date().toISOString().slice(0, 10);
+  const file = new File([JSON.stringify(log)], `chiiku-log-${device()}-${day}.json`, { type: 'application/json' });
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [file] })) return await navigator.share({ files: [file] });
+  } catch {
+    return;
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file);
+  a.download = file.name;
+  a.click();
+}
+
+// ---------------------------------------------------------------------------
 // ことば
 
 const PRAISES = ['やったね！', 'すごいね！', 'せいかい！', 'じょうずだね！', 'よく できたね！'];
@@ -392,6 +436,7 @@ function hanamaru() {
   return `<svg viewBox="0 0 240 240"><path d="${d}" fill="none" stroke="#e00000" stroke-width="7" stroke-linecap="round"/><path d="${petals}Z" fill="none" stroke="#e00000" stroke-width="7" stroke-linejoin="round"/></svg>`;
 }
 async function celebrate(text) {
+  playlog.finish();
   sfx.fanfare();
   render(`<div class="celebrate" data-b="ok">${hanamaru()}<div class="ctext">${esc(text)}</div></div>`, 'white');
   await say(text);
@@ -426,6 +471,7 @@ async function ask({ title, spoken, stimulus = '', choices, full = !stimulus }) 
       continue;
     }
     const i = +b;
+    playlog.answer(choices[i].correct);
     if (choices[i].correct) return wrong;
     wrong++;
     dimmed.add(i);
@@ -450,7 +496,9 @@ async function chooseOne(question, items) {
       continue;
     }
     stopSay();
-    return b === null || b === 'back' ? -1 : +b;
+    if (b === null || b === 'back') return -1;
+    playlog.mode(items[+b].label);
+    return +b;
   }
 }
 
@@ -648,6 +696,7 @@ async function runKimochi() {
 // 押した気持ちを、顔と大きな字と声で知らせる。おとなが「わかったよ」を押すまで出しておく
 async function showFeeling(t) {
   const said = toldFeeling(t.name);
+  playlog.feeling(t.name);
   render(`<div class="facebox" data-b="again" style="flex-direction:column">${face(t.expr)}<div class="feel-name">${t.name}</div></div><button class="okbtn" data-b="ok">わかったよ</button>`);
   sfx.chime(); // まわりの家族に気づいてもらう
   await sleep(500);
@@ -931,6 +980,7 @@ async function runTidy() {
     for (;;) {
       const r = await tidyDrop(it, inBox, wrong);
       if (r === 'back') return stopSay();
+      playlog.answer(r === it.box);
       if (r === it.box) break;
       wrong++;
       sfx.soft();
@@ -1028,7 +1078,9 @@ async function runMenu() {
     if (b === null || b === 'back') return;
     const g = GAMES[+b];
     say(g.name);
+    playlog.start(g.name);
     await g.run();
+    playlog.end();
     stopSay();
   }
 }
@@ -1072,6 +1124,9 @@ async function runSettings() {
           <p class="note">iPhone の「設定」→「アクセシビリティ」→「読み上げコンテンツ」→「声」→「日本語」で、きれいな声（拡張）をダウンロードすると、ここで選べます。<br>
           マナーモード（消音）だと、ボタンの音が鳴らないことがあります。</p>
           <div class="row"><button data-b="test" style="background:var(--teal)">こえを ためす</button></div>
+          <label>あそびの きろく（${store.get('log', []).length}こ）</label>
+          <p class="note">この端末で遊んだ記録です。「かきだす」で Mac に送ると、スタックチャンの記録といっしょに集計できます。</p>
+          <div class="row"><button data-b="export" style="background:var(--blue)">きろくを かきだす</button></div>
           <div class="row"><button data-b="save" style="background:var(--green)">ほぞん</button><button data-b="back" style="background:var(--gray)">やめる</button></div>
         </div>`
     );
@@ -1088,6 +1143,7 @@ async function runSettings() {
     read();
     if (b.startsWith('choices')) draft.choices = +b.slice(7);
     else if (b.startsWith('max')) draft.maxNumber = +b.slice(3);
+    else if (b === 'export') await exportLog();
     else if (b === 'test') {
       const keep = { ...cfg };
       Object.assign(cfg, draft);
